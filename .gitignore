@@ -61,3 +61,6 @@ harvey.yaml.*
 
 # Built Windows launcher executable (rebuild via PyInstaller from scripts/sellbird_launcher.py)
 SellBirdSetup.exe
+
+# Generated local Word documentation
+*.docx

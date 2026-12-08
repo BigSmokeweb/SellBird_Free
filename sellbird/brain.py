@@ -772,9 +772,8 @@ class Brain:
             "model": model,
             "messages": [{"role": "user", "content": prompt}],
             "stream": False,
+            "options": {"num_ctx": 8192, "num_predict": 2048},
         }
-        if expect_json:
-            payload["format"] = "json"
 
         last_err: Exception | None = None
         for attempt in range(max_retries + 1):
