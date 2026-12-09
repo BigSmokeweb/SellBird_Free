@@ -696,7 +696,7 @@ class UsageConfig(BaseModel):
         return v
 
 
-BRAIN_PROVIDERS = ("claude", "codex", "ollama")
+BRAIN_PROVIDERS = ("claude", "codex", "ollama", "gemini")
 CODEX_REASONING_EFFORTS = ("minimal", "low", "medium", "high", "xhigh")
 
 # Model names are passed to a CLI, so they must look like a model name and
@@ -954,6 +954,16 @@ class EnvConfig(BaseModel):
     m365_tenant_id: str = ""
     # Optional: only used when compliance.precleared.enabled is true.
     precleared_api_key: str = ""
+    # Gemini brain (brain.provider: gemini)
+    gemini_api_key: str = ""
+    # Zoho Mail (channels.email.provider: zoho)
+    zoho_email: str = ""
+    zoho_app_password: str = ""
+    zoho_region: str = "com"
+    # WhatsApp Cloud API (Meta)
+    whatsapp_access_token: str = ""
+    whatsapp_phone_number_id: str = ""
+    whatsapp_api_version: str = "v21.0"
 
 
 def _format_validation_error(e: ValidationError) -> str:
@@ -1097,6 +1107,13 @@ def load_env() -> EnvConfig:
         m365_client_id=os.getenv("M365_CLIENT_ID", "").strip(),
         m365_tenant_id=os.getenv("M365_TENANT_ID", "").strip(),
         precleared_api_key=os.getenv("PRECLEARED_API_KEY", "").strip(),
+        gemini_api_key=os.getenv("GEMINI_API_KEY", "").strip(),
+        zoho_email=os.getenv("ZOHO_EMAIL", "").strip(),
+        zoho_app_password=os.getenv("ZOHO_APP_PASSWORD", "").strip(),
+        zoho_region=(os.getenv("ZOHO_REGION", "com").strip().lower() or "com"),
+        whatsapp_access_token=os.getenv("WHATSAPP_ACCESS_TOKEN", "").strip(),
+        whatsapp_phone_number_id=os.getenv("WHATSAPP_PHONE_NUMBER_ID", "").strip(),
+        whatsapp_api_version=(os.getenv("WHATSAPP_API_VERSION", "v21.0").strip() or "v21.0"),
     )
     return env
 

@@ -43,7 +43,7 @@ _NON_RETRYABLE_PATTERNS = (
 )
 
 
-PROVIDER_LABELS = {"claude": "Claude", "codex": "Codex", "ollama": "Ollama"}
+PROVIDER_LABELS = {"claude": "Claude", "codex": "Codex", "ollama": "Ollama", "gemini": "Gemini"}
 
 # Settings key holding the brain's last health transition, for `sellbird
 # status` and the dashboard: {"provider", "status": "ok"|"paused", "reason",
@@ -133,7 +133,7 @@ class Brain:
                 model=self.model, reasoning_effort=self.config.reasoning_effort
             )
             self.quota = CodexQuotaClient(self.codex)
-        elif self.provider == "ollama":
+        elif self.provider in ("ollama", "gemini"):
             self.quota = None
         else:
             # Lazy import avoids a cycle (quota -> usage -> state).
@@ -173,11 +173,13 @@ class Brain:
         """
         if self.provider == "ollama":
             return await self._ollama_preflight()
+        if self.provider == "gemini":
+            return await self._gemini_preflight()
         if self.provider != "codex":
             return await self._claude_preflight()
         from sellbird.codex import CodexError
 
-        if self.provider == "ollama":
+        if self.provider in ("ollama", "gemini"):
             return True
         await self._expire_usage_pause()
         if self.unavailable:
@@ -310,6 +312,11 @@ class Brain:
             )
         if self.provider == "ollama":
             return await self._think_ollama(
+                prompt, expect_json=expect_json, timeout=timeout,
+                max_retries=max_retries, agent=agent, task=task,
+            )
+        if self.provider == "gemini":
+            return await self._think_gemini(
                 prompt, expect_json=expect_json, timeout=timeout,
                 max_retries=max_retries, agent=agent, task=task,
             )
@@ -686,7 +693,7 @@ class Brain:
         user's own interactive work. Fallback when those are unavailable:
         Sellbird's own call counter for this provider against max_daily_calls.
         """
-        if self.provider == "ollama":
+        if self.provider in ("ollama", "gemini"):
             return True
         await self._expire_usage_pause()
         if time.monotonic() < self._usage_limited_until:
@@ -792,6 +799,67 @@ class Brain:
                     await asyncio.sleep(RETRY_BASE_DELAY * (2 ** attempt))
         logger.warning(f"Ollama call failed ({agent}/{task}): {last_err}")
         await self._mark_unavailable(f"Ollama call failed at {host}: {last_err}")
+        return ""
+
+    def _gemini_model(self) -> str:
+        return self.model or os.getenv("GEMINI_MODEL", "").strip() or "gemini-2.5-flash"
+
+    def _gemini_key(self) -> str:
+        from dotenv import load_dotenv
+        load_dotenv()
+        return os.getenv("GEMINI_API_KEY", "").strip()
+
+    async def _gemini_preflight(self) -> str:
+        if not self._gemini_key():
+            msg = "GEMINI_API_KEY is not set in .env."
+            await self._mark_unavailable(msg)
+            return self.unavailable
+        if self.unavailable:
+            await self._mark_available()
+        return ""
+
+    async def _think_gemini(
+        self,
+        prompt: str,
+        *,
+        expect_json: bool = False,
+        timeout: float = DEFAULT_TIMEOUT_SECONDS,
+        max_retries: int = DEFAULT_MAX_RETRIES,
+        agent: str = "",
+        task: str = "",
+    ) -> str:
+        """Send a prompt to the Google Gemini API (generateContent)."""
+        api_key = self._gemini_key()
+        if not api_key:
+            await self._mark_unavailable("GEMINI_API_KEY is not set in .env.")
+            return ""
+        model = self._gemini_model()
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+        payload: dict = {
+            "contents": [{"parts": [{"text": prompt}]}],
+        }
+        if expect_json:
+            payload["generationConfig"] = {"responseMimeType": "application/json"}
+
+        last_err: Exception | None = None
+        for attempt in range(max_retries + 1):
+            try:
+                async with httpx.AsyncClient(timeout=timeout) as client:
+                    r = await client.post(url, params={"key": api_key}, json=payload)
+                    r.raise_for_status()
+                data = r.json()
+                candidates = data.get("candidates") or []
+                parts = ((candidates[0].get("content") or {}).get("parts") or []) if candidates else []
+                text = "".join(p.get("text", "") for p in parts if isinstance(p, dict))
+                if self.unavailable:
+                    await self._mark_available()
+                return str(text)
+            except Exception as e:
+                last_err = e
+                if attempt < max_retries:
+                    await asyncio.sleep(RETRY_BASE_DELAY * (2 ** attempt))
+        logger.warning(f"Gemini call failed ({agent}/{task}): {last_err}")
+        await self._mark_unavailable(f"Gemini call failed: {last_err}")
         return ""
 
     def load_prompt(self, prompt_name: str, **kwargs) -> str:
